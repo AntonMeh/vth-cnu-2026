@@ -47,11 +47,17 @@ subprojects {
     extensions.configure<com.google.cloud.tools.jib.gradle.JibExtension> {
         from {
             image = "eclipse-temurin:25-jre-alpine"
+            platforms {
+                platform {
+                    architecture = "amd64"
+                    os = "linux"
+                }
+            }
         }
         to {
             val gcpProject = System.getenv("GCP_PROJECT_ID") ?: "YOUR_PROJECT_ID"
             val gcpRegion = System.getenv("GCP_REGION") ?: "us-central1"
-            image = "$gcpRegion-docker.pkg.dev/$gcpProject/valorant-repo/${project.name}:latest"
+            image = "$gcpRegion-docker.pkg.dev/$gcpProject/cnu-repo/${project.name}:latest"
         }
         container {
             ports = listOf("8080")
@@ -59,6 +65,9 @@ subprojects {
                 "-Xms64m",
                 "-Xmx256m",
                 "-XX:+UseSerialGC"
+            )
+            environment = mapOf(
+                "VTH_ENVIRONMENT" to "cloud"
             )
         }
     }

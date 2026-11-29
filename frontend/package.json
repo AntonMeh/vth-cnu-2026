@@ -8,12 +8,14 @@
     "dev:mock": "vite --mode mock",
     "dev:cloud": "vite --mode cloud",
     "build": "vite build",
+    "build:cloud": "vite build --mode cloud",
     "preview": "vite preview",
     "test": "vitest run",
-    "deploy": "vite build && firebase deploy --only hosting"
+    "deploy": "vite build --mode cloud && firebase deploy --only hosting"
   },
   "devDependencies": {
     "autoprefixer": "^10.4.19",
+    "firebase-tools": "^13.0.0",
     "jsdom": "^24.0.0",
     "postcss": "^8.4.38",
     "tailwindcss": "^3.4.3",
