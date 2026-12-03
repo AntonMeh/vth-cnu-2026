@@ -21,6 +21,7 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import io.micronaut.serde.annotation.Serdeable;
 import jakarta.inject.Inject;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.application.MatchApplicationService;
+import ua.cdu.edu.fotius.fspm.valorant.analytics.application.MatchApplicationService.SubmitMatchCommand;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.application.MatchPersistenceException;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.exception.DomainException;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.Match;
@@ -61,16 +62,17 @@ public class MatchController {
                 return new HttpStatusException(HttpStatus.UNAUTHORIZED, "Missing or invalid Bearer token");
             });
 
-        Match match = matchService.submitMatch(
+        var command = new SubmitMatchCommand(
             new RosterId(request.rosterId()),
             new PlayerId(request.playerId()),
             request.mapName(),
             MatchResult.fromWin(request.isWin()),
             request.roundMargin(),
             new PlayerPerformance(request.kills(), request.deaths(), request.assists(), request.combatScore()),
-            request.isAfk(),
-            token
+            request.isAfk()
         );
+
+        Match match = matchService.submitMatch(command, token);
 
         return new MatchSubmissionResponse(
             match.getId().value(),
@@ -79,16 +81,17 @@ public class MatchController {
         );
     }
 
+    @ExecuteOn(TaskExecutors.BLOCKING)
     @Get("/history/{playerId}")
     public HttpResponse<List<MatchHistoryItemDto>> getMatchHistory(String playerId) {
         log.info("GET /matches/history/{}", playerId);
         List<MatchHistoryItemDto> history = matchService.getMatchHistory(new PlayerId(playerId)).stream()
-            .map(m -> new MatchHistoryItemDto(
-                m.getId().value(),
-                m.getMapName(),
-                m.getResult().name(),
-                m.getDeltaRR().value(),
-                m.getDeltaRR().tierStatus()
+            .map(entry -> new MatchHistoryItemDto(
+                entry.matchId().value(),
+                entry.mapName(),
+                entry.result().name(),
+                entry.deltaRR().value(),
+                entry.deltaRR().tierStatus()
             ))
             .toList();
         log.info("GET /matches/history/{} - {} matches found", playerId, history.size());

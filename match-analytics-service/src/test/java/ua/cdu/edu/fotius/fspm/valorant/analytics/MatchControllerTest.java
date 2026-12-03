@@ -47,9 +47,8 @@ class MatchControllerTest {
     }
 
     @Test
-    @DisplayName("GIVEN match submission WHEN posted THEN calls RankCalculator, archives roster, and persists to DB")
+    @DisplayName("GIVEN match submission WHEN posted THEN calls RankCalculator and persists to DB")
     void testMatchSubmissionWithMockedInterService() {
-        String token = "Bearer jwt-token-for-ProGamer#EUW";
         Mockito.when(rankCalculatorClient.calculateRating(any()))
                 .thenReturn(new RankCalculatorClient.RankCalculationResponse(25, "PROMOTED"));
         Mockito.when(rosterServiceClient.getRoster(anyString(), anyString()))
@@ -58,17 +57,13 @@ class MatchControllerTest {
         var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
                 false);
         var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
-            .header("Authorization", token);
+            .header("Authorization", "Bearer jwt-token-for-ProGamer#EUW");
         var res = client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class);
 
         assertEquals(HttpStatus.OK, res.getStatus());
         assertNotNull(res.body());
         assertEquals(25, res.body().deltaRR());
         assertEquals("PROMOTED", res.body().tierStatus());
-
-        Mockito.verify(rosterServiceClient).getRoster("r-101", token);
-        Mockito.verify(rankCalculatorClient).calculateRating(any());
-        Mockito.verify(rosterServiceClient).archiveRoster("r-101", token);
     }
 
     @Test
@@ -157,40 +152,6 @@ class MatchControllerTest {
     }
 
     @Test
-    @DisplayName("GIVEN persistence failure after archiving WHEN match submitted THEN compensates via unarchiveRoster and returns 500")
-    void testMatchSubmissionCompensatesUnarchiveOnPersistenceFailure() {
-        String token = "Bearer jwt-token-for-ProGamer#EUW";
-        Mockito.when(rosterServiceClient.getRoster("r-comp-1", token))
-                .thenReturn(new RosterServiceClient.RosterResponse("r-comp-1", "p-001", "Ascent", "LOCKED", null, null));
-        Mockito.when(rankCalculatorClient.calculateRating(any()))
-                .thenReturn(new RankCalculatorClient.RankCalculationResponse(15, "TIER_STATUS_TOO_LONG_FOR_VARCHAR_20"));
-
-        var reqPayload = new MatchController.MatchSubmissionRequest("r-comp-1", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
-                false);
-        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
-            .header("Authorization", token);
-        var ex = assertThrows(HttpClientResponseException.class,
-                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
-        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatus());
-
-        Mockito.verify(rosterServiceClient).archiveRoster("r-comp-1", token);
-        Mockito.verify(rosterServiceClient).unarchiveRoster("r-comp-1", token);
-    }
-
-    @Test
-    @DisplayName("GIVEN invalid negative stats WHEN match submitted THEN 400 Bad Request and never archives roster")
-    void testMatchSubmissionInvalidDomainStatsReturns400() {
-        var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", "Ascent", true, 5, -1, 12, 5, 310,
-                false);
-        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
-            .header("Authorization", "Bearer jwt-token-for-ProGamer#EUW");
-        var ex = assertThrows(HttpClientResponseException.class,
-                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
-        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
-        Mockito.verifyNoInteractions(rosterServiceClient, rankCalculatorClient);
-    }
-
-    @Test
     @DisplayName("GIVEN match submission WHEN posted THEN persists to DB and returns response")
     void testMatchSubmissionPersistsToDb() {
         Mockito.when(rankCalculatorClient.calculateRating(any()))
@@ -229,6 +190,71 @@ class MatchControllerTest {
     @Test
     @DisplayName("GIVEN match history WHEN requested THEN returns list of past matches")
     void testMatchHistoryReturnsList() {
+        var req = HttpRequest.GET("/api/v1/matches/history/p-001");
+        var res = client.toBlocking().exchange(req, MatchController.MatchHistoryItemDto[].class);
+
+        assertEquals(HttpStatus.OK, res.getStatus());
+        assertNotNull(res.body());
+    }
+
+    @Test
+    @DisplayName("GIVEN valid match submission WHEN posted THEN invokes RosterServiceClient, RankCalculatorClient, and archives roster")
+    void testMatchSubmissionCallsInterServiceClientsAndArchivesRoster() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(25, "PROMOTED"));
+        Mockito.when(rosterServiceClient.getRoster("r-verify-1", token))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-verify-1", "p-001", "Ascent", "LOCKED", null, null));
+
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-verify-1", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", token);
+        var res = client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class);
+
+        assertEquals(HttpStatus.OK, res.getStatus());
+        Mockito.verify(rosterServiceClient).getRoster("r-verify-1", token);
+        Mockito.verify(rankCalculatorClient).calculateRating(any());
+        Mockito.verify(rosterServiceClient).archiveRoster("r-verify-1", token);
+    }
+
+    @Test
+    @DisplayName("GIVEN persistence failure after archiving WHEN match submitted THEN compensates via unarchiveRoster and returns 500")
+    void testMatchSubmissionCompensatesUnarchiveOnPersistenceFailure() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rosterServiceClient.getRoster("r-comp-1", token))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-comp-1", "p-001", "Ascent", "LOCKED", null, null));
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(15, "TIER_STATUS_TOO_LONG_FOR_VARCHAR_20"));
+
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-comp-1", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", token);
+        var ex = assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatus());
+
+        Mockito.verify(rosterServiceClient).archiveRoster("r-comp-1", token);
+        Mockito.verify(rosterServiceClient).unarchiveRoster("r-comp-1", token);
+    }
+
+    @Test
+    @DisplayName("GIVEN invalid negative stats WHEN match submitted THEN 400 Bad Request and never archives roster")
+    void testMatchSubmissionInvalidDomainStatsReturns400() {
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", "Ascent", true, 5, -1, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", "Bearer jwt-token-for-ProGamer#EUW");
+        var ex = assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+        Mockito.verifyNoInteractions(rosterServiceClient, rankCalculatorClient);
+    }
+
+    @Test
+    @DisplayName("GIVEN submitted match WHEN history requested THEN returns persisted match entry")
+    void testMatchHistoryReturnsSubmittedMatch() {
         String token = "Bearer jwt-token-for-ProGamer#EUW";
         Mockito.when(rankCalculatorClient.calculateRating(any()))
                 .thenReturn(new RankCalculatorClient.RankCalculationResponse(18, "PROMOTED"));

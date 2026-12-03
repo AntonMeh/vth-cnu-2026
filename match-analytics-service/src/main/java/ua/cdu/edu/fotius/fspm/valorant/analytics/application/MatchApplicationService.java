@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.exception.DomainException;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.DeltaRR;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.Match;
+import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.MatchHistoryEntry;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.MatchResult;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.PlayerId;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.PlayerPerformance;
@@ -23,6 +24,16 @@ public class MatchApplicationService {
 
     private static final Logger log = LoggerFactory.getLogger(MatchApplicationService.class);
 
+    public record SubmitMatchCommand(
+        RosterId rosterId,
+        PlayerId playerId,
+        String mapName,
+        MatchResult result,
+        int roundMargin,
+        PlayerPerformance performance,
+        boolean isAfk
+    ) {}
+
     private final MatchRepository matchRepository;
     private final RankCalculatorClient rankClient;
     private final RosterServiceClient rosterClient;
@@ -36,48 +47,49 @@ public class MatchApplicationService {
         this.rosterClient = rosterClient;
     }
 
-    public Match submitMatch(RosterId rosterId,
-                             PlayerId playerId,
-                             String mapName,
-                             MatchResult result,
-                             int roundMargin,
-                             PlayerPerformance performance,
-                             boolean isAfk,
-                             String authToken) {
+    public Match submitMatch(SubmitMatchCommand command, String authToken) {
         // 1. Fail-fast domain validation before any external service call
-        Match.validateDetails(mapName, roundMargin);
+        Match.validateDetails(command.mapName(), command.roundMargin());
 
         // 2. Check roster status (fail-fast)
-        verifyRosterLocked(rosterId, authToken);
+        verifyRosterLocked(command.rosterId(), authToken);
 
         // 3. Calculate rating
         var rankRes = rankClient.calculateRating(new RankCalculatorClient.RankCalculationRequest(
-            result.isWin(),
-            roundMargin,
-            performance.kills(),
-            performance.deaths(),
-            performance.assists(),
-            performance.combatScore(),
-            isAfk
+            command.result().isWin(),
+            command.roundMargin(),
+            command.performance().kills(),
+            command.performance().deaths(),
+            command.performance().assists(),
+            command.performance().combatScore(),
+            command.isAfk()
         ));
         log.info("submitMatch - rank calc: deltaRR={}, tierStatus={}", rankRes.deltaRR(), rankRes.tierStatus());
 
         DeltaRR deltaRR = new DeltaRR(rankRes.deltaRR(), rankRes.tierStatus());
-        Match match = Match.record(rosterId, playerId, mapName, result, roundMargin, performance, deltaRR);
+        Match match = Match.record(
+            command.rosterId(),
+            command.playerId(),
+            command.mapName(),
+            command.result(),
+            command.roundMargin(),
+            command.performance(),
+            deltaRR
+        );
 
         // 4. Archive roster FIRST (outside DB transaction)
         //    If archive fails, no match is persisted — atomicity preserved
-        archiveRoster(rosterId, authToken);
+        archiveRoster(command.rosterId(), authToken);
 
         // 5. Persist match in DB transaction with Saga compensation on failure
         try {
             matchRepository.save(match);
         } catch (Exception e) {
             try {
-                rosterClient.unarchiveRoster(rosterId.value(), authToken);
-                log.info("submitMatch - compensated: roster {} unarchived", rosterId.value());
+                rosterClient.unarchiveRoster(command.rosterId().value(), authToken);
+                log.info("submitMatch - compensated: roster {} unarchived", command.rosterId().value());
             } catch (Exception ignored) {
-                log.warn("submitMatch - compensation failed for roster {}: {}", rosterId.value(), ignored.getMessage());
+                log.warn("submitMatch - compensation failed for roster {}: {}", command.rosterId().value(), ignored.getMessage());
             }
             throw new MatchPersistenceException("Failed to persist match: " + e.getMessage(), e);
         }
@@ -86,8 +98,8 @@ public class MatchApplicationService {
         return match;
     }
 
-    public List<Match> getMatchHistory(PlayerId playerId) {
-        return matchRepository.findByPlayerId(playerId);
+    public List<MatchHistoryEntry> getMatchHistory(PlayerId playerId) {
+        return matchRepository.findHistoryByPlayerId(playerId);
     }
 
     private void verifyRosterLocked(RosterId rosterId, String authToken) {

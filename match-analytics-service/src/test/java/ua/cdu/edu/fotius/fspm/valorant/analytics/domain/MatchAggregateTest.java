@@ -54,6 +54,12 @@ class MatchAggregateTest {
     }
 
     @Test
+    @DisplayName("GIVEN all zero stats WHEN creating PlayerPerformance THEN valid boundary value")
+    void shouldAcceptZeroPerformanceMetrics() {
+        assertDoesNotThrow(() -> new PlayerPerformance(0, 0, 0, 0));
+    }
+
+    @Test
     @DisplayName("GIVEN two identical PlayerPerformance instances WHEN compared THEN are equal by value")
     void shouldComparePlayerPerformanceByValue() {
         var perf1 = new PlayerPerformance(22, 12, 5, 310);
@@ -94,6 +100,32 @@ class MatchAggregateTest {
         assertEquals(MatchResult.WIN, match.getResult());
         assertTrue(match.getResult().isWin());
         assertEquals(5, match.getRoundMargin());
+    }
+
+    @Test
+    @DisplayName("GIVEN two recorded matches WHEN created THEN generated MatchIds are unique")
+    void shouldGenerateUniqueMatchIds() {
+        Match first = Match.record(
+            new RosterId("r-101"),
+            new PlayerId("p-001"),
+            "Ascent",
+            MatchResult.WIN,
+            0,
+            new PlayerPerformance(10, 10, 5, 200),
+            new DeltaRR(12, "MAINTAINED")
+        );
+        Match second = Match.record(
+            new RosterId("r-101"),
+            new PlayerId("p-001"),
+            "Ascent",
+            MatchResult.LOSS,
+            0,
+            new PlayerPerformance(10, 10, 5, 200),
+            new DeltaRR(-12, "MAINTAINED")
+        );
+
+        assertNotEquals(first.getId(), second.getId());
+        assertFalse(second.getResult().isWin());
     }
 
     @Test

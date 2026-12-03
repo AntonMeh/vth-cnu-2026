@@ -5,11 +5,10 @@ import jakarta.inject.Singleton;
 import org.jdbi.v3.core.Jdbi;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.DeltaRR;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.Match;
+import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.MatchHistoryEntry;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.MatchId;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.MatchResult;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.PlayerId;
-import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.PlayerPerformance;
-import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.model.RosterId;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.domain.repository.MatchRepository;
 
 import java.util.List;
@@ -55,27 +54,17 @@ public class JdbiMatchRepository implements MatchRepository {
     }
 
     @Override
-    public List<Match> findByPlayerId(PlayerId playerId) {
+    public List<MatchHistoryEntry> findHistoryByPlayerId(PlayerId playerId) {
         return jdbi.withHandle(handle ->
             handle.createQuery(
-                    "SELECT m.id, m.roster_id, m.map_name, m.result, m.round_margin, " +
-                    "mp.player_id, mp.kills, mp.deaths, mp.assists, mp.combat_score, mp.delta_rr, mp.tier_status " +
+                    "SELECT m.id, m.map_name, m.result, mp.delta_rr, mp.tier_status " +
                     "FROM matches m JOIN match_players mp ON m.id = mp.match_id " +
                     "WHERE mp.player_id = :pid ORDER BY m.played_at DESC")
                 .bind("pid", playerId.value())
-                .map((rs, ctx) -> new Match(
+                .map((rs, ctx) -> new MatchHistoryEntry(
                     new MatchId(rs.getString("id")),
-                    new RosterId(rs.getString("roster_id")),
-                    new PlayerId(rs.getString("player_id")),
                     rs.getString("map_name"),
                     MatchResult.valueOf(rs.getString("result")),
-                    rs.getInt("round_margin"),
-                    new PlayerPerformance(
-                        rs.getInt("kills"),
-                        rs.getInt("deaths"),
-                        rs.getInt("assists"),
-                        rs.getInt("combat_score")
-                    ),
                     new DeltaRR(
                         rs.getInt("delta_rr"),
                         rs.getString("tier_status")
