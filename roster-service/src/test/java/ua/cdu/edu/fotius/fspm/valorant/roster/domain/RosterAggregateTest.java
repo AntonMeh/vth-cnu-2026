@@ -48,4 +48,69 @@ class RosterAggregateTest {
             () -> roster.addAgent(new AgentPick(2, new AgentKey("  jett "), new PlayerId("p-002")), "Plr#2"));
         assertEquals("DUPLICATE_AGENT", ex.getCode());
     }
+
+    @Test
+    @DisplayName("GIVEN a DRAFT roster WHEN captain transfers captaincy to another member THEN captainId and member roles update")
+    void shouldTransferCaptainAndUpdateMemberRoles() {
+        Roster roster = Roster.createDraft(new RosterId("r-1"), new PlayerId("p-001"), "Ascent");
+        roster.addAgent(new AgentPick(1, new AgentKey("jett"), new PlayerId("p-001")), "Cap#1");
+        roster.addAgent(new AgentPick(2, new AgentKey("omen"), new PlayerId("p-002")), "Plr#2");
+
+        roster.transferCaptain(new PlayerId("p-001"), new PlayerId("p-002"));
+
+        assertEquals(new PlayerId("p-002"), roster.getCaptainId());
+        assertTrue(roster.isCaptain(new PlayerId("p-002")));
+        assertFalse(roster.isCaptain(new PlayerId("p-001")));
+        assertEquals(RoleType.PLAYER, roster.getMembers().get(0).getRoleType());
+        assertEquals(RoleType.CAPTAIN, roster.getMembers().get(1).getRoleType());
+    }
+
+    @Test
+    @DisplayName("GIVEN a DRAFT roster WHEN non-captain tries to transfer captain THEN throws FORBIDDEN_NOT_CAPTAIN")
+    void shouldForbidNonCaptainFromTransferringCaptain() {
+        Roster roster = Roster.createDraft(new RosterId("r-1"), new PlayerId("p-001"), "Ascent");
+        roster.addAgent(new AgentPick(1, new AgentKey("jett"), new PlayerId("p-001")), "Cap#1");
+        roster.addAgent(new AgentPick(2, new AgentKey("omen"), new PlayerId("p-002")), "Plr#2");
+
+        DomainException ex = assertThrows(DomainException.class,
+            () -> roster.transferCaptain(new PlayerId("p-002"), new PlayerId("p-001")));
+        assertEquals("FORBIDDEN_NOT_CAPTAIN", ex.getCode());
+    }
+
+    @Test
+    @DisplayName("GIVEN a DRAFT roster WHEN transferring captain to non-member THEN throws NOT_FOUND_MEMBER")
+    void shouldRejectTransferCaptainToNonMember() {
+        Roster roster = Roster.createDraft(new RosterId("r-1"), new PlayerId("p-001"), "Ascent");
+        roster.addAgent(new AgentPick(1, new AgentKey("jett"), new PlayerId("p-001")), "Cap#1");
+
+        DomainException ex = assertThrows(DomainException.class,
+            () -> roster.transferCaptain(new PlayerId("p-001"), new PlayerId("p-999")));
+        assertEquals("NOT_FOUND_MEMBER", ex.getCode());
+    }
+
+    @Test
+    @DisplayName("GIVEN a LOCKED roster WHEN transferring captain THEN throws ROSTER_NOT_IN_DRAFT")
+    void shouldRejectTransferCaptainWhenRosterIsLocked() {
+        Roster roster = Roster.createDraft(new RosterId("r-1"), new PlayerId("p-001"), "Ascent");
+        roster.addAgent(new AgentPick(1, new AgentKey("jett"), new PlayerId("p-001")), "Cap#1");
+        roster.addAgent(new AgentPick(2, new AgentKey("omen"), new PlayerId("p-002")), "Plr#2");
+        roster.lockIn(new PlayerId("p-001"));
+
+        DomainException ex = assertThrows(DomainException.class,
+            () -> roster.transferCaptain(new PlayerId("p-001"), new PlayerId("p-002")));
+        assertEquals("ROSTER_NOT_IN_DRAFT", ex.getCode());
+    }
+
+    @Test
+    @DisplayName("GIVEN an ARCHIVED roster WHEN transferring captain THEN throws ROSTER_NOT_IN_DRAFT")
+    void shouldRejectTransferCaptainWhenRosterIsArchived() {
+        Roster roster = Roster.createDraft(new RosterId("r-1"), new PlayerId("p-001"), "Ascent");
+        roster.addAgent(new AgentPick(1, new AgentKey("jett"), new PlayerId("p-001")), "Cap#1");
+        roster.addAgent(new AgentPick(2, new AgentKey("omen"), new PlayerId("p-002")), "Plr#2");
+        roster.archive();
+
+        DomainException ex = assertThrows(DomainException.class,
+            () -> roster.transferCaptain(new PlayerId("p-001"), new PlayerId("p-002")));
+        assertEquals("ROSTER_NOT_IN_DRAFT", ex.getCode());
+    }
 }
