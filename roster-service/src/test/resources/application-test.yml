@@ -1,3 +1,7 @@
+micronaut:
+  server:
+    port: -1
+
 datasources:
   default:
     driver-class-name: org.postgresql.Driver

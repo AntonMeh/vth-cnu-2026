@@ -85,18 +85,25 @@ function mockServerLinks(roster) {
     const id = roster.id;
     const links = { self: { href: `/api/v1/rosters/${id}`, method: 'GET' } };
     const members = roster.members || [];
+    const isCaptain = roster.captainId === CURRENT_USER_ID;
     if (roster.status === 'DRAFT') {
         links.add_agent = { href: `/api/v1/rosters/${id}/agents`, method: 'POST' };
-        links.transfer_captain = { href: `/api/v1/rosters/${id}/captain`, method: 'PUT' };
-        if (members.length >= 5) links.lock_in = { href: `/api/v1/rosters/${id}/lock`, method: 'POST' };
+        if (isCaptain) {
+            links.transfer_captain = { href: `/api/v1/rosters/${id}/captain`, method: 'PUT' };
+            if (members.length >= 5) links.lock_in = { href: `/api/v1/rosters/${id}/lock`, method: 'POST' };
+        }
         for (const m of members) {
             links[`remove_agent_${m.agentKey}`] = { href: `/api/v1/rosters/${id}/agents/${m.agentKey}`, method: 'DELETE' };
         }
     } else if (roster.status === 'LOCKED') {
-        links.unlock = { href: `/api/v1/rosters/${id}/unlock`, method: 'POST' };
+        if (isCaptain) {
+            links.unlock = { href: `/api/v1/rosters/${id}/unlock`, method: 'POST' };
+        }
         links.submit_match = { href: `${ANALYTICS_SERVICE}/api/v1/matches/submit`, method: 'POST' };
     } else if (roster.status === 'ARCHIVED') {
-        links.unarchive = { href: `/api/v1/rosters/${id}/unarchive`, method: 'POST' };
+        if (isCaptain) {
+            links.unarchive = { href: `/api/v1/rosters/${id}/unarchive`, method: 'POST' };
+        }
     }
     return links;
 }
@@ -297,47 +304,102 @@ export function renderRosterUI(roster, reason = 'unknown') {
     // OpenAPI contract says members is always an array; guard anyway so an empty
     // (or malformed) roster still renders the 5 slot placeholders instead of crashing.
     const members = Array.isArray(roster.members) ? roster.members : [];
+    const transferCaptainLink = roster._links?.transfer_captain;
 
     // Render slots 1-5
     for (let i = 0; i < 5; i++) {
         const slot = i + 1;
         const member = members.find(m => m.slot === slot);
-        
+
         if (member) {
             // Find agent icon from availableAgents
             const agentIcon = availableAgents.find(a => a.displayName.toLowerCase() === member.agentKey.toLowerCase())?.fullPortrait || '/agent-placeholder.svg';
-            
+
             const removeLink = roster._links && roster._links[`remove_agent_${member.agentKey}`];
             const hasRemovePermission = removeLink !== undefined;
-            
-            grid.innerHTML += `
-                <div class="bg-valodark/90 border border-gray-700/80 rounded-lg p-3 flex items-center space-x-3 clip-card">
-                    <img src="${agentIcon}"
-                         class="w-14 h-14 rounded object-cover bg-gray-950 border border-gray-800">
-                    <div class="flex-1 min-w-0">
-                        <div class="flex items-center space-x-1.5">
-                            <span class="text-[10px] font-mono text-gray-500">#${member.slot}</span>
-                            <h4 class="font-teko text-xl text-white truncate uppercase leading-none">${member.agentKey}</h4>
-                            ${member.roleType === 'CAPTAIN' ? '<span class="text-[9px] font-mono bg-valored text-white px-1.5 py-0.5 rounded font-black clip-tag">CAPTAIN</span>' : ''}
-                        </div>
-                        <span class="text-[10px] font-mono text-gray-400 uppercase tracking-widest block">${member.playerTag || member.playerId}</span>
-                    </div>
-                    ${hasRemovePermission ? `
-                    <button onclick="removeAgent('${member.agentKey}')" class="text-gray-400 hover:text-red-500 hover:bg-red-900/20 p-1 rounded transition">
+            const isCaptainMember = roster.captainId
+                ? member.playerId === roster.captainId
+                : member.roleType === 'CAPTAIN';
+            const canTransferToMember = Boolean(transferCaptainLink) && member.playerId !== roster.captainId;
+
+            const card = document.createElement('div');
+            card.className = 'bg-valodark/90 border border-gray-700/80 rounded-lg p-3 flex items-center space-x-3 clip-card';
+            card.dataset.playerId = member.playerId;
+
+            const img = document.createElement('img');
+            img.src = agentIcon;
+            img.className = 'w-14 h-14 rounded object-cover bg-gray-950 border border-gray-800';
+            card.appendChild(img);
+
+            const info = document.createElement('div');
+            info.className = 'flex-1 min-w-0';
+
+            const headerRow = document.createElement('div');
+            headerRow.className = 'flex items-center space-x-1.5';
+
+            const slotSpan = document.createElement('span');
+            slotSpan.className = 'text-[10px] font-mono text-gray-500';
+            slotSpan.textContent = `#${member.slot}`;
+            headerRow.appendChild(slotSpan);
+
+            const agentHeading = document.createElement('h4');
+            agentHeading.className = 'font-teko text-xl text-white truncate uppercase leading-none';
+            agentHeading.textContent = member.agentKey;
+            headerRow.appendChild(agentHeading);
+
+            if (isCaptainMember) {
+                const badge = document.createElement('span');
+                badge.dataset.captainBadge = 'true';
+                badge.className = 'text-[9px] font-mono bg-valored text-white px-1.5 py-0.5 rounded font-black clip-tag';
+                badge.textContent = 'CAPTAIN';
+                headerRow.appendChild(badge);
+            }
+
+            const playerTagSpan = document.createElement('span');
+            playerTagSpan.className = 'text-[10px] font-mono text-gray-400 uppercase tracking-widest block';
+            playerTagSpan.textContent = member.playerTag || member.playerId;
+
+            info.appendChild(headerRow);
+            info.appendChild(playerTagSpan);
+            card.appendChild(info);
+
+            if (canTransferToMember || hasRemovePermission) {
+                const slotActions = document.createElement('div');
+                slotActions.className = 'flex items-center space-x-1.5 shrink-0';
+
+                if (canTransferToMember) {
+                    const transferBtn = document.createElement('button');
+                    transferBtn.type = 'button';
+                    transferBtn.dataset.transferCaptain = member.playerId;
+                    transferBtn.className = 'bg-amber-600/20 hover:bg-amber-500 text-amber-300 hover:text-white border border-amber-500/50 text-[10px] font-mono font-bold uppercase px-2 py-1 rounded clip-tag transition disabled:opacity-50 disabled:cursor-not-allowed';
+                    transferBtn.textContent = 'Make Captain';
+                    transferBtn.onclick = () => transferCaptain(member.playerId, transferCaptainLink, transferBtn);
+                    slotActions.appendChild(transferBtn);
+                }
+
+                if (hasRemovePermission) {
+                    const removeBtn = document.createElement('button');
+                    removeBtn.type = 'button';
+                    removeBtn.className = 'text-gray-400 hover:text-red-500 hover:bg-red-900/20 p-1 rounded transition';
+                    removeBtn.innerHTML = `
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M18 6l-12 12"></path>
                             <path d="M6 6l12 12"></path>
                         </svg>
-                    </button>
-                    ` : ''}
-                </div>
-            `;
+                    `;
+                    removeBtn.onclick = () => window.removeAgent(member.agentKey);
+                    slotActions.appendChild(removeBtn);
+                }
+
+                card.appendChild(slotActions);
+            }
+
+            grid.appendChild(card);
         } else {
-            grid.innerHTML += `
-                <div class="border-2 border-dashed border-gray-800 rounded-lg p-3 flex items-center justify-center space-x-2 text-gray-600 font-mono text-xs clip-card min-h-[72px]">
-                    <span>+ SLOT #${slot} EMPTY</span>
-                </div>
-            `;
+            const emptyCard = document.createElement('div');
+            emptyCard.className = 'border-2 border-dashed border-gray-800 rounded-lg p-3 flex items-center justify-center space-x-2 text-gray-600 font-mono text-xs clip-card min-h-[72px]';
+            emptyCard.innerHTML = `<span>+ SLOT #${slot} EMPTY</span>`;
+            grid.appendChild(emptyCard);
         }
     }
 
@@ -490,6 +552,128 @@ window.removeAgent = async (agentKey) => {
 
     loadRoster();
 };
+
+function renderCaptainStatus(variant, title, message) {
+    let container = document.getElementById('captain-status') || document.getElementById('match-result-card');
+    if (!container) {
+        container = document.createElement('div');
+        container.id = 'captain-status';
+        const grid = document.getElementById('agents-grid');
+        if (grid && grid.parentNode) {
+            grid.parentNode.insertBefore(container, grid);
+        } else {
+            document.body.appendChild(container);
+        }
+    }
+
+    const styles = {
+        success: {
+            box: 'p-3 bg-emerald-950/80 border border-emerald-500/60 rounded clip-card',
+            title: 'font-teko text-lg text-emerald-300 uppercase'
+        },
+        conflict: {
+            box: 'p-3 bg-amber-950/80 border border-amber-500/60 rounded clip-card',
+            title: 'font-teko text-lg text-amber-300 uppercase'
+        },
+        error: {
+            box: 'p-3 bg-red-950/80 border border-red-500/60 rounded clip-card',
+            title: 'font-teko text-lg text-red-300 uppercase'
+        }
+    };
+    const palette = styles[variant] || styles.error;
+
+    container.innerHTML = '';
+    const card = document.createElement('div');
+    card.className = palette.box;
+
+    const heading = document.createElement('span');
+    heading.className = palette.title;
+    heading.textContent = title;
+
+    const details = document.createElement('div');
+    details.className = 'text-xs font-mono text-gray-300 mt-0.5';
+    details.textContent = message;
+
+    card.appendChild(heading);
+    card.appendChild(details);
+    container.appendChild(card);
+}
+
+export async function transferCaptain(newCaptainId, link = currentRoster?._links?.transfer_captain, triggerBtn = null) {
+    if (!link) {
+        renderCaptainStatus('error', 'Captain Transfer Failed', 'This roster does not offer a captain transfer action.');
+        return;
+    }
+
+    if (ROSTER_SERVICE === 'mock') {
+        currentRoster.captainId = newCaptainId;
+        currentRoster.members = (currentRoster.members || []).map(m => ({
+            ...m,
+            roleType: m.playerId === newCaptainId ? 'CAPTAIN' : 'PLAYER'
+        }));
+        currentRoster._links = mockServerLinks(currentRoster);
+        renderCaptainStatus('success', 'Captain Transferred', `Captain role transferred to ${newCaptainId}.`);
+        renderRosterUI(currentRoster);
+        return;
+    }
+
+    const token = localStorage.getItem('jwt_token') || 'mock-jwt-token';
+    const previousText = triggerBtn ? triggerBtn.textContent : null;
+    if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.textContent = 'Transferring...';
+    }
+
+    try {
+        const res = await apiFetch(resolveHalUrl(link.href), {
+            method: link.method || 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Player-Id': CURRENT_USER_ID,
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ newCaptainId })
+        });
+
+        if (res.ok) {
+            renderCaptainStatus('success', 'Captain Transferred', `Captain role transferred to ${newCaptainId}. Refreshing roster...`);
+            await loadRoster();
+            return;
+        }
+
+        const rawBody = await res.text();
+        let parsed = null;
+        try {
+            parsed = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+            parsed = null;
+        }
+
+        const code = parsed?.code;
+        const msg =
+            parsed?._embedded?.errors?.[0]?.message ||
+            parsed?.message ||
+            (rawBody && rawBody.trim()) ||
+            `Captain transfer failed (HTTP ${res.status})`;
+        const formattedMessage = code && !msg.includes(code) ? `[${code}] ${msg}` : msg;
+
+        const variant = res.status === 409 ? 'conflict' : 'error';
+        const title =
+            res.status === 409 ? 'Captain Transfer Conflict' :
+            res.status === 403 ? 'Captain Transfer Forbidden' :
+            'Captain Transfer Failed';
+
+        renderCaptainStatus(variant, title, formattedMessage);
+    } catch (e) {
+        console.error('Captain transfer failed:', e);
+        renderCaptainStatus('error', 'Captain Transfer Failed', e?.message || 'Unknown error');
+    } finally {
+        if (triggerBtn && triggerBtn.isConnected) {
+            triggerBtn.disabled = false;
+            if (previousText !== null) triggerBtn.textContent = previousText;
+        }
+    }
+}
 
 async function executeHalAction(link) {
     const token = localStorage.getItem('jwt_token') || 'mock-jwt-token';

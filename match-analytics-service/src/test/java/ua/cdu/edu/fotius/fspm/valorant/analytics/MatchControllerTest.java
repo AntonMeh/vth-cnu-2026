@@ -2,6 +2,7 @@ package ua.cdu.edu.fotius.fspm.valorant.analytics;
 
 import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.client.RankCalculatorClient;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.client.RosterServiceClient;
+import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.rest.HealthController;
 import ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.rest.MatchController;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpStatus;
@@ -11,6 +12,7 @@ import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.test.annotation.MockBean;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -38,6 +40,11 @@ class MatchControllerTest {
     @MockBean(RosterServiceClient.class)
     RosterServiceClient mockRosterServiceClient() {
         return Mockito.mock(RosterServiceClient.class);
+    }
+
+    @BeforeEach
+    void resetMocks() {
+        Mockito.reset(rankCalculatorClient, rosterServiceClient);
     }
 
     @Test
@@ -189,5 +196,101 @@ class MatchControllerTest {
 
         assertEquals(HttpStatus.OK, res.getStatus());
         assertNotNull(res.body());
+    }
+
+    @Test
+    @DisplayName("GIVEN valid match submission WHEN posted THEN invokes RosterServiceClient, RankCalculatorClient, and archives roster")
+    void testMatchSubmissionCallsInterServiceClientsAndArchivesRoster() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(25, "PROMOTED"));
+        Mockito.when(rosterServiceClient.getRoster("r-verify-1", token))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-verify-1", "p-001", "Ascent", "LOCKED", null, null));
+
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-verify-1", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", token);
+        var res = client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class);
+
+        assertEquals(HttpStatus.OK, res.getStatus());
+        Mockito.verify(rosterServiceClient).getRoster("r-verify-1", token);
+        Mockito.verify(rankCalculatorClient).calculateRating(any());
+        Mockito.verify(rosterServiceClient).archiveRoster("r-verify-1", token);
+    }
+
+    @Test
+    @DisplayName("GIVEN persistence failure after archiving WHEN match submitted THEN compensates via unarchiveRoster and returns 500")
+    void testMatchSubmissionCompensatesUnarchiveOnPersistenceFailure() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rosterServiceClient.getRoster("r-comp-1", token))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-comp-1", "p-001", "Ascent", "LOCKED", null, null));
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(15, "TIER_STATUS_TOO_LONG_FOR_VARCHAR_20"));
+
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-comp-1", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", token);
+        var ex = assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatus());
+
+        Mockito.verify(rosterServiceClient).archiveRoster("r-comp-1", token);
+        Mockito.verify(rosterServiceClient).unarchiveRoster("r-comp-1", token);
+    }
+
+    @Test
+    @DisplayName("GIVEN invalid negative stats WHEN match submitted THEN 400 Bad Request and never archives roster")
+    void testMatchSubmissionInvalidDomainStatsReturns400() {
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", "Ascent", true, 5, -1, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", "Bearer jwt-token-for-ProGamer#EUW");
+        var ex = assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+        Mockito.verifyNoInteractions(rosterServiceClient, rankCalculatorClient);
+    }
+
+    @Test
+    @DisplayName("GIVEN submitted match WHEN history requested THEN returns persisted match entry")
+    void testMatchHistoryReturnsSubmittedMatch() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(18, "PROMOTED"));
+        Mockito.when(rosterServiceClient.getRoster("r-hist-1", token))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-hist-1", "p-001", "Bind", "LOCKED", null, null));
+
+        var submitPayload = new MatchController.MatchSubmissionRequest("r-hist-1", "p-001", "Bind", true, 4, 19, 11, 7, 290, false);
+        var submitReq = HttpRequest.POST("/api/v1/matches/submit", submitPayload)
+            .header("Authorization", token);
+        var submitRes = client.toBlocking().exchange(submitReq, MatchController.MatchSubmissionResponse.class);
+        assertEquals(HttpStatus.OK, submitRes.getStatus());
+
+        var req = HttpRequest.GET("/api/v1/matches/history/p-001");
+        var res = client.toBlocking().exchange(req, MatchController.MatchHistoryItemDto[].class);
+
+        assertEquals(HttpStatus.OK, res.getStatus());
+        assertNotNull(res.body());
+        assertTrue(res.body().length >= 1);
+        assertEquals(submitRes.body().matchId(), res.body()[0].matchId());
+        assertEquals("Bind", res.body()[0].mapName());
+        assertEquals("WIN", res.body()[0].result());
+        assertEquals(18, res.body()[0].deltaRR());
+        assertEquals("PROMOTED", res.body()[0].tierStatus());
+    }
+
+    @Test
+    @DisplayName("GIVEN observability health endpoint WHEN GET /api/v1/health without token THEN 200 OK with status UP")
+    void testHealthEndpointReturnsUpWithoutToken() {
+        var req = HttpRequest.GET("/api/v1/health");
+        var res = client.toBlocking().exchange(req, HealthController.HealthResponse.class);
+
+        assertEquals(HttpStatus.OK, res.getStatus());
+        assertNotNull(res.body());
+        assertEquals("UP", res.body().status());
+        assertEquals("match-analytics-service", res.body().service());
+        assertEquals("UP", res.body().database());
     }
 }
