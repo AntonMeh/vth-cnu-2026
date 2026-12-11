@@ -291,5 +291,6 @@ class MatchControllerTest {
         assertNotNull(res.body());
         assertEquals("UP", res.body().status());
         assertEquals("match-analytics-service", res.body().service());
+        assertEquals("UP", res.body().database());
     }
 }

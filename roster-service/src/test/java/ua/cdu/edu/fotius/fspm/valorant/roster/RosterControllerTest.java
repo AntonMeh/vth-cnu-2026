@@ -640,6 +640,7 @@ class RosterControllerTest {
             assertNotNull(res.body());
             assertEquals("UP", res.body().status());
             assertEquals("roster-service", res.body().service());
+            assertEquals("UP", res.body().database());
         }
     }
 }
